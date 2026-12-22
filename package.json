@@ -1,6 +1,6 @@
 {
   "name": "pi-checkpoint",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Per-turn file checkpoints and /rewind for Pi.",
   "license": "MIT",
   "type": "module",
@@ -23,6 +23,6 @@
     "typebox": "*"
   },
   "scripts": {
-    "test": "node --test checkpoint.test.mjs"
+    "test": "node --test"
   }
 }
