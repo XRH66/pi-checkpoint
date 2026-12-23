@@ -29,6 +29,7 @@ registerHooks({
   },
 });
 const { default: checkpointExtension } = await import("./index.ts");
+const { resolveToolPath, toolPathCandidates } = await import("./toolPath.ts");
 
 function makeDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "checkpoint-batch8-"));
@@ -357,4 +358,23 @@ withDir("留底只保留还用得到的内容", async ({ dir, write }) => {
   assert.equal((await h.list()).details.count, 30);
   await h.round({ "a.txt": "x" });
   assert.ok(fs.readdirSync(path.join(storeRoot, "s1", "blobs")).length <= 31);
+});
+
+test("路径换算：先认原样的名字，没有再认去掉 @、换成半角空格的", () => {
+  const cwd = makeDir();
+  const at = (name) => path.join(cwd, name);
+  assert.deepEqual(toolPathCandidates("src/a.ts", cwd), [at("src/a.ts")]);
+  assert.deepEqual(toolPathCandidates("@a.txt", cwd), [at("@a.txt"), at("a.txt")]);
+  assert.equal(resolveToolPath("@a.txt", cwd), at("@a.txt"));
+  fs.writeFileSync(at("a.txt"), "");
+  assert.equal(resolveToolPath("@a.txt", cwd), at("a.txt"));
+  fs.writeFileSync(at("@a.txt"), "");
+  assert.equal(resolveToolPath("@a.txt", cwd), at("@a.txt"));
+  fs.writeFileSync(at("会议 记录.md"), "");
+  assert.equal(resolveToolPath("会议\u3000记录.md", cwd), at("会议 记录.md"));
+  fs.writeFileSync(at("会议\u3000记录.md"), "");
+  assert.equal(resolveToolPath("会议\u3000记录.md", cwd), at("会议\u3000记录.md"));
+  assert.equal(resolveToolPath("@~/x", cwd), at("@~/x"));
+  assert.ok(toolPathCandidates("@~/x", cwd).includes(path.join(os.homedir(), "x")));
+  fs.rmSync(cwd, { recursive: true, force: true });
 });

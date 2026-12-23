@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { CheckpointStore, emptyState, readFileState, removeExpired, type CheckpointState, type FileChange, type FileHash, type TurnCheckpoint, type UndoEntry } from "./store.ts";
-import { resolveToolPath } from "./toolPath.ts";
+import { toolPathCandidates } from "./toolPath.ts";
 
 const MAX_CHECKPOINTS = 30;
 const MAX_UNDO = 10;
@@ -64,7 +64,8 @@ export default function checkpointExtension(pi: ExtensionAPI, options: { storeRo
   let state: CheckpointState = emptyState();
   let store = new CheckpointStore(undefined);
   let current: TurnCheckpoint | null = null;
-  const pending = new Map<string, PendingChange>();
+  /** By tool call: every place the path may name, so usually one entry. */
+  const pending = new Map<string, PendingChange[]>();
 
   const hasContent = (turn: TurnCheckpoint) => turn.files.length > 0 || turn.unsaved.length > 0;
   const allTurns = () => (current && hasContent(current) ? [...state.turns, current] : state.turns);
@@ -82,6 +83,19 @@ export default function checkpointExtension(pi: ExtensionAPI, options: { storeRo
   function closeTurn(): void {
     if (current && hasContent(current)) state.turns = [...state.turns, current].slice(-MAX_CHECKPOINTS);
     current = null;
+  }
+
+  async function snapshot(absPath: string, cwd: string): Promise<PendingChange> {
+    const change: PendingChange = { absPath, relPath: displayPath(cwd, absPath), before: null };
+    try {
+      const now = await readFileState(absPath);
+      change.before = now.hash;
+      change.content = now.content;
+      if (now.tooLarge) change.reason = TOO_LARGE;
+    } catch (error) {
+      change.reason = message(error); // Never block tool execution if the snapshot read fails.
+    }
+    return change;
   }
 
   async function recordChange(change: PendingChange): Promise<void> {
@@ -299,36 +313,30 @@ export default function checkpointExtension(pi: ExtensionAPI, options: { storeRo
     const input = (event.input ?? {}) as Record<string, unknown>;
     const rawTarget = String(input.path ?? input.file_path ?? "");
     if (!rawTarget.trim()) return undefined;
-    let absPath: string;
+    let places: string[];
     try {
-      absPath = resolveToolPath(rawTarget, ctx.cwd);
+      places = toolPathCandidates(rawTarget, ctx.cwd);
     } catch {
       return undefined; // The tool rejects this path as well.
     }
-    const change: PendingChange = { absPath, relPath: displayPath(ctx.cwd, absPath), before: null };
-    try {
-      const now = await readFileState(absPath);
-      change.before = now.hash;
-      change.content = now.content;
-      if (now.tooLarge) change.reason = TOO_LARGE;
-    } catch (error) {
-      change.reason = message(error); // Never block tool execution if the snapshot read fails.
-    }
-    pending.set(event.toolCallId, change);
+    pending.set(event.toolCallId, await Promise.all(places.map((absPath) => snapshot(absPath, ctx.cwd))));
     return undefined;
   });
 
   pi.on("tool_result", async (event) => {
     if (COMMAND_TOOLS.has(event.toolName)) openTurn().commands += 1;
-    const change = pending.get(event.toolCallId);
-    if (!change) return undefined;
+    const changes = pending.get(event.toolCallId);
+    if (!changes) return undefined;
     pending.delete(event.toolCallId);
-    if (event.isError) {
-      // A failed call usually left the file alone; an interrupted write may not have.
-      const now = await readFileState(change.absPath).catch(() => undefined);
-      if (!now || now.hash === change.before) return undefined;
+    for (const change of changes) {
+      if (event.isError || changes.length > 1) {
+        // A failed call usually left the file alone; an interrupted write may not have. And of several places the
+        // path may name, only the one the tool wrote to has changed.
+        const now = await readFileState(change.absPath).catch(() => undefined);
+        if (!now || now.hash === change.before) continue;
+      }
+      await recordChange(change);
     }
-    await recordChange(change);
     return undefined;
   });
   // Blocked calls never reach tool_result.
