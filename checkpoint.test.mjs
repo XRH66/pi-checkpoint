@@ -1,5 +1,5 @@
 // starter-slice1/extensions/checkpoint/checkpoint.test.mjs
-// Batch 8 tests: one snapshot per user request (gate continuations), aborted turns commit at agent_settled.
+// One snapshot per user request (gate continuations), aborted turns commit at agent_settled.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -32,7 +32,7 @@ const { default: checkpointExtension } = await import("./index.ts");
 const { resolveToolPath, toolPathCandidates } = await import("./toolPath.ts");
 
 function makeDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "checkpoint-batch8-"));
+  return fs.mkdtempSync(path.join(os.tmpdir(), "checkpoint-test-"));
 }
 
 function createHarness(cwd, { confirm = () => true, sessionId, storeRoot } = {}) {
